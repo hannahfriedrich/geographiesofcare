@@ -57,8 +57,8 @@
   }
 
   /* Optional: real lenticular banding instead of a flat crossfade.
-     Add class="card banded" and the reveal only shows through
-     alternate columns, so the base image shows in between. */
+     Add class="card banded" to the card div and the reveal only
+     shows through alternate columns, so the base shows in between. */
   .card.banded .layer {
     -webkit-mask-image: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 12px);
             mask-image: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 12px);
@@ -79,9 +79,11 @@
 <body>
   <div class="stage">
     <div class="card" id="card">
-      <img class="base" src="IMG_0479.PNG" alt="Lenticular card">
-      <img class="layer left" src="IMG_0480.PNG" alt="" aria-hidden="true">
-      <img class="layer right" src="IMG_0481.PNG" alt="" aria-hidden="true">
+      <img class="base" alt="Lenticular card">
+      <img class="layer" alt="" aria-hidden="true">
+      <img class="layer" alt="" aria-hidden="true">
+      <img class="layer" alt="" aria-hidden="true">
+      <img class="layer" alt="" aria-hidden="true">
     </div>
   </div>
 
@@ -89,10 +91,29 @@
 
 <script>
 (() => {
+  // ---- image names (without extension) ----------------------
+  // loadAny() below tries "name.png", "name.PNG", "name.jpg" ...
+  // until one loads, so the exact extension on disk doesn't matter.
+  const BASE_NAME = "base";
+
+  // side: which way the card is tilted; from/to: |turn| range
+  // (0 = flat, 1 = full tilt) over which this frame fades in.
+  // Rows for the same side are drawn in order, later on top, so
+  // list half tilt before full tilt. Keep a small overlap between
+  // neighbours so there is no gap at the hand-off.
+  const FRAMES = [
+    { side: "left",  name: "left_half",  from: 0.10, to: 0.60 },  // half tilt, left
+    { side: "left",  name: "left_full",  from: 0.50, to: 1.00 },  // full tilt, left
+    { side: "right", name: "right_half", from: 0.10, to: 0.60 },  // half tilt, right
+    { side: "right", name: "right_full", from: 0.50, to: 1.00 },  // full tilt, right
+  ];
+
+  const EXTENSIONS = ["png", "PNG", "jpg", "JPG", "jpeg", "webp"];
+
   // ---- tuning (same values as the p5 sketch) ----------------
-  const DEAD_ZONE     = 0.10;
-  const MAX_TILT_DEG  = 0.55 * 180 / Math.PI;  // ≈ 31.5°
-  const PITCH_DEG     = 0.06 * 180 / Math.PI;  // ≈ 3.4°
+  const DEAD_ZONE    = 0.10;
+  const MAX_TILT_DEG = 0.55 * 180 / Math.PI;   // ≈ 31.5°
+  const PITCH_DEG    = 0.06 * 180 / Math.PI;   // ≈ 3.4°
   const EASING       = 0.12;                   // per 60 Hz frame
   const SWINGS       = 2;
   const DEMO_SECONDS = 8;
@@ -101,9 +122,30 @@
 
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 
-  const card  = document.getElementById("card");
-  const left  = card.querySelector(".left");
-  const right = card.querySelector(".right");
+  const card    = document.getElementById("card");
+  const baseImg = card.querySelector(".base");
+  const layers  = [...card.querySelectorAll(".layer")];
+
+  function tryLoad(src) {
+    return new Promise(resolve => {
+      const img = new Image();
+      img.onload  = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+  }
+
+  // Try "name", then "name.png", "name.PNG", "name.jpg" ...
+  async function loadAny(name) {
+    const direct = await tryLoad(name);
+    if (direct) return direct;
+    for (const ext of EXTENSIONS) {
+      const img = await tryLoad(name + "." + ext);
+      if (img) return img;
+    }
+    console.error("Could not load any variant of:", name);
+    return null;
+  }
 
   let turn = 0, target = 0;          // -1 .. 1
   let pitch = 0, pitchTarget = 0;    // -1 .. 1
@@ -113,6 +155,7 @@
   let dragging = false;
 
   const clamp = (v, a = -1, b = 1) => Math.min(b, Math.max(a, v));
+  const smooth = t => t * t * (3 - 2 * t);   // smoothstep
 
   // Same curve as the sketch: gentle fade in/out, smooth saturation
   // at the extremes so the card dwells at full tilt.
@@ -176,6 +219,28 @@
     addEventListener("deviceorientation", onOrient);
   }
 
+  // ---- load images, then attach them -------------------------
+  (async () => {
+    const b = await loadAny(BASE_NAME);
+    if (b) {
+      baseImg.src = b.src;
+    } else {
+      document.title = "Missing images";
+      baseImg.alt = "Could not load base image — check file names next to index.html";
+    }
+
+    for (let i = 0; i < FRAMES.length; i++) {
+      const layer = layers[i];
+      if (!layer) continue;
+      loadAny(FRAMES[i].name).then(img => {
+        if (img) {
+          layer.src = img.src;
+          FRAMES[i].loaded = true;
+        }
+      });
+    }
+  })();
+
   // ---- main loop --------------------------------------------
   function frame(now) {
     const dt = Math.min(now - last, 100);
@@ -203,12 +268,18 @@
     card.style.setProperty("--pitch", (pitch * PITCH_DEG).toFixed(2) + "deg");
 
     const amount = Math.abs(turn);
-    const reveal = amount > DEAD_ZONE
-      ? (amount - DEAD_ZONE) / (1 - DEAD_ZONE)
-      : 0;
+    const side = turn < 0 ? "left" : "right";
 
-    left.style.opacity  = turn < 0 ? reveal : 0;
-    right.style.opacity = turn > 0 ? reveal : 0;
+    for (let i = 0; i < layers.length; i++) {
+      const f = FRAMES[i];
+      if (!f) continue;
+      if (!f.loaded || f.side !== side || amount <= DEAD_ZONE) {
+        layers[i].style.opacity = 0;
+        continue;
+      }
+      const t = clamp((amount - f.from) / (f.to - f.from), 0, 1);
+      layers[i].style.opacity = smooth(t);
+    }
 
     requestAnimationFrame(frame);
   }
