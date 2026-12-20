@@ -4,293 +4,63 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 
-<title>Lenticular card</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+
+<title>Geographies of Care</title>
 
 <style>
-  * { box-sizing: border-box; }
-
   body {
     margin: 0;
-    min-height: 100dvh;
-    display: grid;
-    place-items: center;
-    gap: 1rem;
+    font: 17px/1.7 "Space Grotesk", ui-monospace, "Space Mono", Menlo, Consolas, monospace;
     background: #12121a;
-    font: 14px/1.4 system-ui, sans-serif;
-    color: #9a9aa8;
-    -webkit-tap-highlight-color: transparent;
+    color: #e6e6f0;
+    min-height: 100dvh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2rem 1.25rem;
   }
 
-  /* Perspective lives on the stage, tilt lives on the card. */
-  .stage {
-    perspective: 900px;
-    width: min(480px, 86vw);
-  }
+  main { max-width: 34em; }
 
-  .card {
-    position: relative;
-    transform-style: preserve-3d;
-    transform: rotateX(var(--pitch, 0deg)) rotateY(var(--turn, 0deg));
-    will-change: transform;
-    touch-action: pan-y;          /* let the page scroll vertically */
-  }
+  h1 { font-size: 2rem; font-weight: 700; margin: 0 0 1.25rem; }
+  p  { margin: 0 0 1.1rem; }
 
-  .card img {
-    display: block;
-    width: 100%;
-    height: auto;
-    user-select: none;
-    -webkit-user-drag: none;
-    pointer-events: none;
-  }
+  a { color: #a38fff; text-decoration: none; }
+  a:hover { text-decoration: underline; }
 
-  /* Base is in flow so it defines the card's height. */
-  .base { opacity: 1; }
-
-  .layer {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    opacity: 0;
-    will-change: opacity;
-  }
-
-  /* Optional: real lenticular banding instead of a flat crossfade.
-     Add class="card banded" to the card div and the reveal only
-     shows through alternate columns, so the base shows in between. */
-  .card.banded .layer {
-    -webkit-mask-image: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 12px);
-            mask-image: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 12px);
-  }
-
-  #gyro {
-    padding: .5rem .9rem;
-    border: 1px solid #35354a;
-    border-radius: 999px;
-    background: #1c1c28;
-    color: #c9c9d8;
-    font: inherit;
-  }
-  #gyro[hidden] { display: none; }
+  nav { margin-top: 2rem; }
 </style>
 </head>
-
 <body>
-  <div class="stage">
-    <div class="card" id="card">
-      <img class="base" alt="Lenticular card">
-      <img class="layer" alt="" aria-hidden="true">
-      <img class="layer" alt="" aria-hidden="true">
-      <img class="layer" alt="" aria-hidden="true">
-      <img class="layer" alt="" aria-hidden="true">
-    </div>
-  </div>
+<main>
+  <h1>Hi!</h1>
 
-  <button id="gyro" hidden>Tilt with your phone</button>
+  <p>
+    This is an experimental space somewhere between mapping, visual art and
+    coding set up by Hannah, a creative and critical geographer.
+  </p>
 
-<script>
-(() => {
-  // ---- image names (without extension) ----------------------
-  // loadAny() below tries "name.png", "name.PNG", "name.jpg" ...
-  // until one loads, so the exact extension on disk doesn't matter.
-  const BASE_NAME = "base";
+  <p>
+    I love thinking about how we can bring together science, tech, and art to
+    playfully learn about (and with) the world around us.
+  </p>
 
-  // side: which way the card is tilted; from/to: |turn| range
-  // (0 = flat, 1 = full tilt) over which this frame fades in.
-  // Rows for the same side are drawn in order, later on top, so
-  // list half tilt before full tilt. Keep a small overlap between
-  // neighbours so there is no gap at the hand-off.
-  const FRAMES = [
-    { side: "left",  name: "left_half",  from: 0.10, to: 0.60 },  // half tilt, left
-    { side: "left",  name: "left_full",  from: 0.50, to: 1.00 },  // full tilt, left
-    { side: "right", name: "right_half", from: 0.10, to: 0.60 },  // half tilt, right
-    { side: "right", name: "right_full", from: 0.50, to: 1.00 },  // full tilt, right
-  ];
+  <p>
+    Beyond the trial-and-error fun you see on here, you can visit
+    <a href="https://geographiesofcare.substack.com">@geographiesofcare</a>
+    on Substack and
+    <a href="https://instagram.com/geographiesofcare">Instagram</a>
+    to find out more.
+  </p>
 
-  const EXTENSIONS = ["png", "PNG", "jpg", "JPG", "jpeg", "webp"];
+  <p>Feel free to reach out - always happy to yap &amp; map!</p>
 
-  // ---- tuning (same values as the p5 sketch) ----------------
-  const DEAD_ZONE    = 0.10;
-  const MAX_TILT_DEG = 0.55 * 180 / Math.PI;   // ≈ 31.5°
-  const PITCH_DEG    = 0.06 * 180 / Math.PI;   // ≈ 3.4°
-  const EASING       = 0.12;                   // per 60 Hz frame
-  const SWINGS       = 2;
-  const DEMO_SECONDS = 8;
-  const GYRO_RANGE   = 30;                     // degrees for full reveal
-  const IDLE_DELAY   = 1200;                   // ms before the attract loop resumes
-
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-
-  const card    = document.getElementById("card");
-  const baseImg = card.querySelector(".base");
-  const layers  = [...card.querySelectorAll(".layer")];
-
-  function tryLoad(src) {
-    return new Promise(resolve => {
-      const img = new Image();
-      img.onload  = () => resolve(img);
-      img.onerror = () => resolve(null);
-      img.src = src;
-    });
-  }
-
-  // Try "name", then "name.png", "name.PNG", "name.jpg" ...
-  async function loadAny(name) {
-    const direct = await tryLoad(name);
-    if (direct) return direct;
-    for (const ext of EXTENSIONS) {
-      const img = await tryLoad(name + "." + ext);
-      if (img) return img;
-    }
-    console.error("Could not load any variant of:", name);
-    return null;
-  }
-
-  let turn = 0, target = 0;          // -1 .. 1
-  let pitch = 0, pitchTarget = 0;    // -1 .. 1
-  let source = "idle";               // "idle" | "pointer" | "gyro"
-  let idleAt = performance.now();
-  let last   = performance.now();
-  let dragging = false;
-
-  const clamp = (v, a = -1, b = 1) => Math.min(b, Math.max(a, v));
-  const smooth = t => t * t * (3 - 2 * t);   // smoothstep
-
-  // Same curve as the sketch: gentle fade in/out, smooth saturation
-  // at the extremes so the card dwells at full tilt.
-  const g = x => x * (2 - Math.abs(x));
-  function demoTurn(progress) {
-    const s = Math.sin(progress * Math.PI * 2 * SWINGS);
-    return g(g(s)) * Math.sin(Math.PI * progress);
-  }
-
-  // ---- input: pointer (mouse hover + touch drag) ------------
-  function goIdle() {
-    if (source === "gyro") return;
-    source = "idle";
-    idleAt = performance.now();
-  }
-
-  card.addEventListener("pointerdown", () => { dragging = true; source = "pointer"; });
-
-  card.addEventListener("pointermove", e => {
-    if (e.pointerType === "touch" && !dragging) return;  // ignore incidental touch moves
-    source = "pointer";
-    const r = card.getBoundingClientRect();
-    target      = clamp(((e.clientX - r.left) / r.width) * 2 - 1);
-    pitchTarget = clamp(((e.clientY - r.top) / r.height) * 2 - 1);
-  });
-
-  card.addEventListener("pointerleave", goIdle);
-  card.addEventListener("pointerup", e => {
-    dragging = false;
-    if (e.pointerType !== "mouse") goIdle();
-  });
-  card.addEventListener("pointercancel", () => { dragging = false; goIdle(); });
-
-  // ---- input: gyroscope (phones) ----------------------------
-  // Needs HTTPS and, on iOS, an explicit permission from a tap.
-  function onOrient(e) {
-    if (dragging || e.gamma === null) return;
-    source = "gyro";
-    target      = clamp(e.gamma / GYRO_RANGE);
-    pitchTarget = clamp((e.beta - 45) / 45);
-  }
-
-  const gyroBtn = document.getElementById("gyro");
-  const needsPermission =
-    typeof DeviceOrientationEvent !== "undefined" &&
-    typeof DeviceOrientationEvent.requestPermission === "function";
-
-  if (needsPermission) {
-    gyroBtn.hidden = false;
-    gyroBtn.addEventListener("click", async () => {
-      try {
-        if ((await DeviceOrientationEvent.requestPermission()) === "granted") {
-          addEventListener("deviceorientation", onOrient);
-          gyroBtn.hidden = true;
-        }
-      } catch (err) {
-        console.warn("Motion permission denied:", err);
-      }
-    });
-  } else if ("DeviceOrientationEvent" in window && matchMedia("(pointer: coarse)").matches) {
-    addEventListener("deviceorientation", onOrient);
-  }
-
-  // ---- load images, then attach them -------------------------
-  (async () => {
-    const b = await loadAny(BASE_NAME);
-    if (b) {
-      baseImg.src = b.src;
-    } else {
-      document.title = "Missing images";
-      baseImg.alt = "Could not load base image — check file names next to index.html";
-    }
-
-    for (let i = 0; i < FRAMES.length; i++) {
-      const layer = layers[i];
-      if (!layer) continue;
-      loadAny(FRAMES[i].name).then(img => {
-        if (img) {
-          layer.src = img.src;
-          FRAMES[i].loaded = true;
-        }
-      });
-    }
-  })();
-
-  // ---- main loop --------------------------------------------
-  function frame(now) {
-    const dt = Math.min(now - last, 100);
-    last = now;
-
-    // Frame-rate independent version of: turn += (target - turn) * EASING
-    const k = 1 - Math.pow(1 - EASING, dt / (1000 / 60));
-
-    if (source === "idle") {
-      if (reduced.matches) {
-        target = 0;
-      } else if (now - idleAt > IDLE_DELAY) {
-        const p = ((now - idleAt - IDLE_DELAY) / 1000 % DEMO_SECONDS) / DEMO_SECONDS;
-        target = demoTurn(p);
-        pitchTarget = 0;
-      } else {
-        target = 0;
-      }
-    }
-
-    turn  += (target - turn) * k;
-    pitch += (pitchTarget - pitch) * k;
-
-    card.style.setProperty("--turn",  (turn  * MAX_TILT_DEG).toFixed(2) + "deg");
-    card.style.setProperty("--pitch", (pitch * PITCH_DEG).toFixed(2) + "deg");
-
-    const amount = Math.abs(turn);
-    const side = turn < 0 ? "left" : "right";
-
-    for (let i = 0; i < layers.length; i++) {
-      const f = FRAMES[i];
-      if (!f) continue;
-      if (!f.loaded || f.side !== side || amount <= DEAD_ZONE) {
-        layers[i].style.opacity = 0;
-        continue;
-      }
-      const t = clamp((amount - f.from) / (f.to - f.from), 0, 1);
-      layers[i].style.opacity = smooth(t);
-    }
-
-    requestAnimationFrame(frame);
-  }
-
-  requestAnimationFrame(frame);
-
-  // Avoid a burst jump when the tab regains focus.
-  document.addEventListener("visibilitychange", () => {
-    last = performance.now();
-  });
-})();
-</script>
+  <nav>
+    <p><a href="lenticular-maps/">&rarr; Lenticular Maps</a></p>
+  </nav>
+</main>
 </body>
 </html>
