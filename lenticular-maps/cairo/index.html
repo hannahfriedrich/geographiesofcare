@@ -21,7 +21,6 @@
     -webkit-tap-highlight-color: transparent;
   }
 
-  /* Perspective lives on the stage, tilt lives on the card. */
   .stage {
     perspective: 900px;
     width: min(480px, 86vw);
@@ -32,7 +31,7 @@
     transform-style: preserve-3d;
     transform: rotateX(var(--pitch, 0deg)) rotateY(var(--turn, 0deg));
     will-change: transform;
-    touch-action: pan-y;          /* let the page scroll vertically */
+    touch-action: pan-y;
   }
 
   .card img {
@@ -44,7 +43,6 @@
     pointer-events: none;
   }
 
-  /* Base is in flow so it defines the card's height. */
   .base { opacity: 1; }
 
   .layer {
@@ -56,12 +54,11 @@
     will-change: opacity;
   }
 
-  /* Optional: real lenticular banding instead of a flat crossfade.
-     Add class="card banded" to the card div and the reveal only
-     shows through alternate columns, so the base shows in between. */
-  .card.banded .layer {
-    -webkit-mask-image: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 12px);
-            mask-image: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 12px);
+  #status {
+    font-size: 12px;
+    color: #6f6f80;
+    text-align: center;
+    max-width: 86vw;
   }
 
   #gyro {
@@ -88,8 +85,151 @@
   </div>
 
   <button id="gyro" hidden>Tilt with your phone</button>
+  <p id="status">Loading…</p>
 
 <script>
 (() => {
-  // ---- image names (without extension) ----------------------
-  // loadAny() below tries "name.png", "name.PNG", "name.
+  // Exact filenames as they exist in this folder are tried first.
+  const BASE_CANDIDATES = ["base.PNG", "base.png", "base.jpg", "base.jpeg", "base.webp", "base"];
+
+  const FRAMES = [
+    { side: "left",  names: ["left-half.PNG", "left-half.png", "left_half.PNG", "left_half.png"], from: 0.10, to: 0.60 },
+    { side: "left",  names: ["left-full.PNG", "left-full.png", "left_full.PNG", "left_full.png"], from: 0.50, to: 1.00 },
+    { side: "right", names: ["right-half.PNG", "right-half.png", "right_half.PNG", "right_half.png"], from: 0.10, to: 0.60 },
+    { side: "right", names: ["right-full.PNG", "right-full.png", "right_full.PNG", "right_full.png"], from: 0.50, to: 1.00 },
+  ];
+
+  const DEAD_ZONE    = 0.10;
+  const MAX_TILT_DEG = 0.55 * 180 / Math.PI;
+  const PITCH_DEG    = 0.06 * 180 / Math.PI;
+  const EASING       = 0.12;
+  const SWINGS       = 2;
+  const DEMO_SECONDS = 8;
+  const GYRO_RANGE   = 30;
+  const IDLE_DELAY   = 1200;
+
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+
+  const card    = document.getElementById("card");
+  const baseImg = card.querySelector(".base");
+  const layers  = [...card.querySelectorAll(".layer")];
+  const status  = document.getElementById("status");
+  const report  = [];
+
+  function tryLoad(src) {
+    return new Promise(resolve => {
+      const img = new Image();
+      img.onload  = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+  }
+
+  async function loadAny(names) {
+    for (const n of names) {
+      const img = await tryLoad(n);
+      if (img) return img;
+    }
+    return null;
+  }
+
+  let turn = 0, target = 0;
+  let pitch = 0, pitchTarget = 0;
+  let source = "idle";
+  let idleAt = performance.now();
+  let last   = performance.now();
+  let dragging = false;
+
+  const clamp = (v, a = -1, b = 1) => Math.min(b, Math.max(a, v));
+  const smooth = t => t * t * (3 - 2 * t);
+
+  const g = x => x * (2 - Math.abs(x));
+  function demoTurn(progress) {
+    const s = Math.sin(progress * Math.PI * 2 * SWINGS);
+    return g(g(s)) * Math.sin(Math.PI * progress);
+  }
+
+  function goIdle() {
+    if (source === "gyro") return;
+    source = "idle";
+    idleAt = performance.now();
+  }
+
+  card.addEventListener("pointerdown", () => { dragging = true; source = "pointer"; });
+
+  card.addEventListener("pointermove", e => {
+    if (e.pointerType === "touch" && !dragging) return;
+    source = "pointer";
+    const r = card.getBoundingClientRect();
+    target      = clamp(((e.clientX - r.left) / r.width) * 2 - 1);
+    pitchTarget = clamp(((e.clientY - r.top) / r.height) * 2 - 1);
+  });
+
+  card.addEventListener("pointerleave", goIdle);
+  card.addEventListener("pointerup", e => {
+    dragging = false;
+    if (e.pointerType !== "mouse") goIdle();
+  });
+  card.addEventListener("pointercancel", () => { dragging = false; goIdle(); });
+
+  function onOrient(e) {
+    if (dragging || e.gamma === null) return;
+    source = "gyro";
+    target      = clamp(e.gamma / GYRO_RANGE);
+    pitchTarget = clamp((e.beta - 45) / 45);
+  }
+
+  const gyroBtn = document.getElementById("gyro");
+  const needsPermission =
+    typeof DeviceOrientationEvent !== "undefined" &&
+    typeof DeviceOrientationEvent.requestPermission === "function";
+
+  if (needsPermission) {
+    gyroBtn.hidden = false;
+    gyroBtn.addEventListener("click", async () => {
+      try {
+        if ((await DeviceOrientationEvent.requestPermission()) === "granted") {
+          addEventListener("deviceorientation", onOrient);
+          gyroBtn.hidden = true;
+        }
+      } catch (err) {
+        console.warn("Motion permission denied:", err);
+      }
+    });
+  } else if ("DeviceOrientationEvent" in window && matchMedia("(pointer: coarse)").matches) {
+    addEventListener("deviceorientation", onOrient);
+  }
+
+  (async () => {
+    const b = await loadAny(BASE_CANDIDATES);
+    if (b) {
+      baseImg.src = b.src;
+      report.push("base ✓");
+    } else {
+      document.title = "Missing images";
+      baseImg.alt = "Could not load base image — check file names next to index.html";
+      report.push("base ✗ (tried " + BASE_CANDIDATES.join(", ") + ")");
+    }
+
+    for (let i = 0; i < FRAMES.length; i++) {
+      const layer = layers[i];
+      if (!layer) continue;
+      loadAny(FRAMES[i].names).then(img => {
+        if (img) {
+          layer.src = img.src;
+          FRAMES[i].loaded = true;
+          report.push(FRAMES[i].names[0] + " ✓");
+        } else {
+          report.push(FRAMES[i].names[0] + " ✗");
+        }
+        status.textContent = report.join(" · ");
+      });
+    }
+    status.textContent = report.join(" · ");
+  })();
+
+  function frame(now) {
+    const dt = Math.min(now - last, 100);
+    last = now;
+
+    const k = 1 - Math
